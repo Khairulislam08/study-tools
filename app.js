@@ -78,7 +78,7 @@ function renderLogin() {
         e.preventDefault(); err.textContent = ""; info.textContent = "";
         if (!email.value.trim()) { err.textContent = "Type your email above first, then click Forgot password."; return; }
         try {
-          await A.sendPasswordResetEmail(auth, email.value.trim());
+          await A.sendPasswordResetEmail(auth, email.value.trim(), { url: location.href.split(/[?#]/)[0].replace(/index\.html$/, "") });
           info.textContent = "We sent a password reset link to your email. Check your inbox and spam folder.";
         } catch (x) { err.textContent = niceErr(x); }
       }
@@ -94,10 +94,6 @@ function renderLogin() {
 function renderDash() {
   const mine = pages.filter((p) => access[p.id]);
   const soon = mine.filter((p) => ["soon", "expired"].includes(status(access[p.id]).k));
-
-  const banner = me.needsPwChange
-    ? h("div", { class: "alert red" }, "For your security, please change your password in the “Change password” box at the bottom of this page.")
-    : null;
 
   const alerts = soon.length
     ? h("div", { class: "alert" }, h("b", {}, "Heads up: "),
@@ -141,7 +137,6 @@ function renderDash() {
       try {
         await A.updatePassword(auth.currentUser, np.value);
         try { await F.updateDoc(F.doc(db, "users", user.uid), { needsPwChange: false }); me.needsPwChange = false; } catch {}
-        if (banner) banner.remove();
         pmsg.className = "okmsg"; pmsg.textContent = "Password changed. Use the new password next time you log in.";
         np.value = ""; np2.value = "";
       } catch (x) { pmsg.textContent = niceErr(x); }
@@ -150,7 +145,7 @@ function renderDash() {
     h("h2", {}, "Change password"),
     h("div", { class: "form-grid" }, np, np2, pmsg, h("button", { class: "btn" }, "Change password")));
 
-  app.replaceChildren(...[banner, alerts, myList, contact, catalog, pwCard].filter(Boolean));
+  app.replaceChildren(...[alerts, myList, contact, catalog, pwCard].filter(Boolean));
 }
 
 async function openPage(p) {
