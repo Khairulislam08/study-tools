@@ -142,10 +142,32 @@ async function openPage(p) {
   try {
     const s = await F.getDoc(F.doc(db, "pageContent", p.id));
     $("#rTitle").textContent = p.title;
-    $("#rBody").textContent = s.data().body;
+    $("#rBody").replaceChildren(linkify(s.data().body));
     $("#reader").classList.remove("hidden");
   } catch {
     alert("Your access to this page has expired or isn't active.");
     await load(); renderDash();
   }
+}
+
+// Makes web addresses clickable. Supports plain https://... and [label](https://...)
+function linkify(text) {
+  const frag = document.createDocumentFragment();
+  const re = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) frag.append(text.slice(last, m.index));
+    let url = m[2] || m[3];
+    const label = m[1] || null;
+    let shown = label;
+    if (!label) {
+      const t = url.match(/[.,;:!?)]+$/);
+      if (t) { url = url.slice(0, -t[0].length); re.lastIndex -= t[0].length; }
+      shown = url;
+    }
+    frag.append(h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, shown));
+    last = re.lastIndex;
+  }
+  frag.append(text.slice(last));
+  return frag;
 }
