@@ -1,11 +1,19 @@
 import { auth, db, A, F } from "./firebase.js";
-import { SITE_NAME, PAYMENT_INFO, PAYMENT_METHODS } from "./config.js";
+import { BRANDS, DEFAULT_BRAND } from "./config.js";
 import { h, daysLeft, fmt, status, DURATIONS } from "./ui.js";
 
 const $ = (s) => document.querySelector(s);
 const app = $("#app"), nav = $("#nav");
-$("#brand").textContent = SITE_NAME;
-document.title = SITE_NAME;
+// Which business is this customer visiting? (?brand=sharing or ?brand=study)
+let brandKey = new URLSearchParams(location.search).get("brand");
+try {
+  if (BRANDS[brandKey]) localStorage.setItem("brand", brandKey);
+  else brandKey = localStorage.getItem("brand");
+} catch {}
+if (!BRANDS[brandKey]) brandKey = DEFAULT_BRAND;
+const BRAND = BRANDS[brandKey];
+$("#brand").textContent = BRAND.name;
+document.title = BRAND.name;
 $("#closeReader").onclick = () => $("#reader").classList.add("hidden");
 
 let user = null, pages = [], access = {}, requests = [];
@@ -28,15 +36,12 @@ function renderNav() {
 
 async function load() {
   const ps = await F.getDocs(F.collection(db, "pages"));
-  pages = ps.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0));
+  pages = ps.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0))
+    .filter((p) => !p.brand || p.brand === "both" || p.brand === brandKey);
 
   const as = await F.getDocs(F.query(F.collection(db, "access"), F.where("uid", "==", user.uid)));
   access = {};
   as.forEach((d) => { const x = d.data(); access[x.pageId] = x.expiresAt.toDate(); });
-
-  const rs = await F.getDocs(F.query(F.collection(db, "requests"), F.where("uid", "==", user.uid)));
-  requests = rs.docs.map((d) => ({ id: d.id, ...d.data() }))
-    .sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
 }
 
 /* ---------- Sign up / log in ---------- */
@@ -69,7 +74,7 @@ function renderAuth(mode) {
         mode === "signup" ? "Log in" : "Sign up"))
   );
   app.replaceChildren(
-    h("div", { class: "hero" }, h("h2", {}, SITE_NAME), h("p", { class: "muted" }, "Sign up, pick the pages you want, pay, and get access.")),
+    h("div", { class: "hero" }, h("h2", {}, BRAND.name), h("p", { class: "muted" }, "Create an account to see your pages. To buy or renew, message us on WhatsApp or Facebook.")),
     form
   );
 }
@@ -94,48 +99,23 @@ function renderDash() {
         h("button", { class: "btn sm", disabled: s.k === "expired", onclick: () => openPage(p) }, "Open"));
     }) : h("p", { class: "muted" }, "You don't have access to any page yet. Choose pages below."));
 
-  // buy / renew form
-  const sel = {};
-  const rows = pages.map((p) => {
-    sel[p.id] = h("select", { class: "pick" }, h("option", { value: 0 }, "— not selected —"),
-      DURATIONS.map(([d, l]) => h("option", { value: d }, l)));
-    const s = status(access[p.id]);
-    return h("div", { class: "row" },
+  const aBtn = "display:inline-block;text-decoration:none;";
+  const contact = h("div", { class: "card" }, h("h2", {}, "Want to buy or renew?"),
+    h("p", { class: "muted" }, "Message us on WhatsApp or our Facebook page. Tell us which pages and how long you need, and the email you signed up with: ", h("b", {}, user.email)),
+    h("div", { class: "row" },
+      h("div", { class: "grow" }, h("b", {}, BRAND.name), h("div", { class: "muted" }, BRAND.whatsapp)),
+      h("a", { class: "btn sm", style: aBtn, target: "_blank", rel: "noopener noreferrer",
+        href: "https://wa.me/" + BRAND.whatsapp.replace(/\D/g, "").replace(/^0/, "880") }, "WhatsApp"),
+      h("a", { class: "btn sec sm", style: aBtn, target: "_blank", rel: "noopener noreferrer", href: BRAND.facebook }, "Facebook page")));
+
+  const others = pages.filter((p) => !access[p.id] || status(access[p.id]).k === "expired");
+  const catalog = h("div", { class: "card" }, h("h2", {}, "Pages you can get"),
+    others.length ? others.map((p) => h("div", { class: "row" },
       h("div", { class: "grow" }, h("b", {}, p.title), h("div", { class: "muted" }, p.summary || "")),
-      access[p.id] ? h("span", { class: "badge " + s.k }, s.t) : null, sel[p.id]);
-  });
-  const method = h("select", {}, PAYMENT_METHODS.map((m) => h("option", {}, m)));
-  const trx = h("input", { placeholder: "Transaction ID / sender number", required: true });
-  const msg = h("p", { class: "muted" });
-  const buy = h("form", {
-    class: "card",
-    onsubmit: async (e) => {
-      e.preventDefault(); msg.className = "err"; msg.textContent = "";
-      const items = pages.map((p) => ({ pageId: p.id, title: p.title, days: +sel[p.id].value })).filter((i) => i.days > 0);
-      if (!items.length) { msg.textContent = "Choose at least one page and a duration."; return; }
-      try {
-        await F.addDoc(F.collection(db, "requests"), {
-          uid: user.uid, email: user.email, items, method: method.value, trxId: trx.value.trim(),
-          status: "pending", createdAt: F.serverTimestamp()
-        });
-        await load(); renderDash();
-        window.scrollTo(0, document.body.scrollHeight);
-      } catch (x) { msg.textContent = x.message; }
-    }
-  },
-    h("h2", {}, "Get access / renew"),
-    h("p", { class: "muted" }, "Pick a duration for each page you want. Renewing a page you already have adds time on top of what's left."),
-    rows.length ? rows : h("p", { class: "muted" }, "No pages published yet."),
-    h("div", { class: "card", style: "background:#f9fafb;margin:14px 0" }, PAYMENT_INFO.map((t) => h("div", {}, t))),
-    h("div", { class: "form-grid" }, method, trx, msg, h("button", { class: "btn" }, "I've paid – submit request")));
+      h("span", { class: "badge none" }, access[p.id] ? "Expired" : "Not purchased")))
+      : h("p", { class: "muted" }, pages.length ? "You have access to every page." : "No pages published yet."));
 
-  const hist = h("div", { class: "card" }, h("h2", {}, "My requests"),
-    requests.length ? requests.map((r) => h("div", { class: "row" },
-      h("div", { class: "grow" }, r.items.map((i) => `${i.title} (${i.days}d)`).join(", "),
-        h("div", { class: "muted" }, `${r.method} · ${r.trxId}${r.createdAt ? " · " + fmt(r.createdAt.toDate()) : ""}`)),
-      h("span", { class: "badge " + r.status }, r.status))) : h("p", { class: "muted" }, "Nothing yet."));
-
-  app.replaceChildren(...[alerts, myList, buy, hist].filter(Boolean));
+  app.replaceChildren(...[alerts, myList, contact, catalog].filter(Boolean));
 }
 
 async function openPage(p) {

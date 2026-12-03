@@ -1,4 +1,5 @@
 import { auth, db, A, F } from "./firebase.js";
+import { BRANDS } from "./config.js";
 import { h, DAY, daysLeft, fmt, status, DURATIONS } from "./ui.js";
 
 const app = document.querySelector("#app");
@@ -44,6 +45,15 @@ async function grant(uid, email, items) {
   }
 }
 
+async function setExpiry(uid, email, pageId, title, date) {
+  await F.setDoc(F.doc(db, "access", uid + "_" + pageId), {
+    uid, email, pageId, title: title || "",
+    expiresAt: F.Timestamp.fromDate(date), updatedAt: F.serverTimestamp()
+  });
+}
+const endOfDay = (v) => new Date(v + "T23:59:59");
+const toInput = (d) => { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+
 async function refresh() { await loadAll(); render(); }
 
 function render() {
@@ -67,17 +77,19 @@ function vRequests() {
     actions ? actions : h("span", { class: "badge " + r.status }, r.status));
   return h("div", {},
     h("div", { class: "card" }, h("h2", {}, "Pending (check your bKash/Nagad, then approve)"),
-      pending.length ? pending.map((r) => card(r, h("div", {},
+      pending.length ? pending.map((r) => { const dIn = h("input", { type: "date", style: "width:auto" }); return card(r, h("div", {},
+        h("div", { class: "muted" }, "Optional: pick an exact end date instead of the chosen days"), dIn, h("div", { style: "height:8px" }),
         h("button", { class: "btn ok sm", onclick: async (e) => {
           e.target.disabled = true;
-          await grant(r.uid, r.email, r.items);
+          if (dIn.value) { for (const it of r.items) await setExpiry(r.uid, r.email, it.pageId, it.title, endOfDay(dIn.value)); }
+          else await grant(r.uid, r.email, r.items);
           await F.updateDoc(F.doc(db, "requests", r.id), { status: "approved", approvedAt: F.serverTimestamp() });
           refresh();
         } }, "Approve & give access"), " ",
         h("button", { class: "btn bad sm", onclick: async () => {
           if (!confirm("Reject this request?")) return;
           await F.updateDoc(F.doc(db, "requests", r.id), { status: "rejected" }); refresh();
-        } }, "Reject")))) : h("p", { class: "muted" }, "No pending requests.")),
+        } }, "Reject"))); }) : h("p", { class: "muted" }, "No pending requests.")),
     h("div", { class: "card" }, h("h2", {}, "Recent history"), done.map((r) => card(r))));
 }
 
@@ -92,10 +104,13 @@ function vAccess() {
       h("label", { class: "muted" }, h("input", { type: "checkbox", style: "width:auto", checked: showExpired,
         onchange: (e) => { showExpired = e.target.checked; render(); } }), " show expired"),
       h("table", {}, h("tr", {}, ["Customer", "Page", "Expires", "Status", ""].map((t) => h("th", {}, t))),
-        rows.map((a) => { const s = status(a.exp); return h("tr", {},
+        rows.map((a) => { const s = status(a.exp); const dEdit = h("input", { type: "date", value: toInput(a.exp), style: "width:auto" }); return h("tr", {},
           h("td", {}, a.email), h("td", {}, a.title || a.pageId), h("td", {}, fmt(a.exp)),
           h("td", {}, h("span", { class: "badge " + s.k }, s.t)),
-          h("td", {}, h("button", { class: "btn bad sm", onclick: async () => {
+          h("td", {}, dEdit, " ", h("button", { class: "btn sec sm", onclick: async () => {
+            if (!dEdit.value) return;
+            await setExpiry(a.uid, a.email, a.pageId, a.title, endOfDay(dEdit.value)); refresh();
+          } }, "Save date"), " ", h("button", { class: "btn bad sm", onclick: async () => {
             if (!confirm("Remove this access?")) return;
             await F.deleteDoc(F.doc(db, "access", a.id)); refresh();
           } }, "Remove"))); }))));
@@ -106,15 +121,19 @@ function vGrant() {
   const email = h("input", { type: "email", placeholder: "Customer email (they must have signed up)", required: true });
   const pg = h("select", {}, pages.map((p) => h("option", { value: p.id }, p.title)));
   const days = h("select", {}, DURATIONS.map(([d, l]) => h("option", { value: d }, l)));
+  const until = h("input", { type: "date" });
   const msg = h("p", { class: "muted" });
   return h("form", { class: "card form-grid", onsubmit: async (e) => {
     e.preventDefault(); msg.className = "err"; msg.textContent = "";
     const q = await F.getDocs(F.query(F.collection(db, "users"), F.where("email", "==", email.value.trim().toLowerCase())));
     if (q.empty) { msg.textContent = "No user with that email."; return; }
     const p = pages.find((x) => x.id === pg.value);
-    await grant(q.docs[0].id, q.docs[0].data().email, [{ pageId: p.id, title: p.title, days: +days.value }]);
+    if (until.value) await setExpiry(q.docs[0].id, q.docs[0].data().email, p.id, p.title, endOfDay(until.value));
+    else await grant(q.docs[0].id, q.docs[0].data().email, [{ pageId: p.id, title: p.title, days: +days.value }]);
     await loadAll(); msg.className = "okmsg"; msg.textContent = "Access added."; 
-  } }, h("h2", {}, "Give access manually"), email, pg, days, msg, h("button", { class: "btn" }, "Add access"));
+  } }, h("h2", {}, "Give access manually"), email, pg, days,
+    h("p", { class: "muted" }, "Or pick an exact end date from the calendar (this overrides the duration above):"), until,
+    msg, h("button", { class: "btn" }, "Add access"));
 }
 
 /* ---- Pages & content ---- */
@@ -124,21 +143,22 @@ function vPages() {
     title: h("input", { placeholder: "Title", required: true }),
     order: h("input", { type: "number", placeholder: "Order (1, 2, 3…)" }),
     summary: h("input", { placeholder: "Short description shown before purchase" }),
+    brand: h("select", {}, h("option", { value: "both" }, "Show on: both websites"), Object.entries(BRANDS).map(([k, b]) => h("option", { value: k }, "Show only on: " + b.name))),
     body: h("textarea", { placeholder: "The full page content (plain text)" })
   };
-  if (editing) { f.id.value = editing.id; f.title.value = editing.title || ""; f.order.value = editing.order ?? ""; f.summary.value = editing.summary || ""; f.body.value = editing.body || ""; }
+  if (editing) { f.id.value = editing.id; f.title.value = editing.title || ""; f.order.value = editing.order ?? ""; f.summary.value = editing.summary || ""; f.body.value = editing.body || ""; f.brand.value = editing.brand || "both"; }
   const msg = h("p", { class: "muted" });
   const form = h("form", { class: "card form-grid", onsubmit: async (e) => {
     e.preventDefault();
     const id = f.id.value.trim().toLowerCase().replace(/[^a-z0-9-_]/g, "-");
-    await F.setDoc(F.doc(db, "pages", id), { title: f.title.value.trim(), summary: f.summary.value.trim(), order: +f.order.value || 0 });
+    await F.setDoc(F.doc(db, "pages", id), { title: f.title.value.trim(), summary: f.summary.value.trim(), order: +f.order.value || 0, brand: f.brand.value });
     await F.setDoc(F.doc(db, "pageContent", id), { body: f.body.value });
     editing = null; refresh();
-  } }, h("h2", {}, editing ? "Edit page" : "Add a page"), f.id, f.title, f.order, f.summary, f.body, msg,
+  } }, h("h2", {}, editing ? "Edit page" : "Add a page"), f.id, f.title, f.order, f.summary, f.brand, f.body, msg,
     h("button", { class: "btn" }, "Save page"),
     editing ? h("button", { type: "button", class: "btn sec", onclick: () => { editing = null; render(); } }, "Cancel") : null);
   const list = h("div", { class: "card" }, h("h2", {}, "Your pages"),
-    pages.map((p) => h("div", { class: "row" }, h("div", { class: "grow" }, h("b", {}, p.title), h("div", { class: "muted" }, p.id)),
+    pages.map((p) => h("div", { class: "row" }, h("div", { class: "grow" }, h("b", {}, p.title), h("div", { class: "muted" }, p.id + " · " + (p.brand && p.brand !== "both" ? (BRANDS[p.brand]?.name || p.brand) : "both websites"))),
       h("button", { class: "btn sec sm", onclick: async () => {
         const c = await F.getDoc(F.doc(db, "pageContent", p.id));
         editing = { ...p, body: c.exists() ? c.data().body : "" }; render(); window.scrollTo(0, 0);

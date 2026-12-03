@@ -7,11 +7,21 @@ export const firebaseConfig = {
   appId: "1:63087344669:web:aa5b090d9dbe3e69175af4"
 };
 
-export const SITE_NAME = "Digital Study Tools";
+// Your two businesses. Each one has its own link:
+//   .../study-tools/?brand=sharing   and   .../study-tools/?brand=study
+// A customer only ever sees the name, Facebook page and WhatsApp of the link they opened.
+export const BRANDS = {
+  sharing: {
+    name: "Subscription Sharing",
+    whatsapp: "01555023900",
+    facebook: "https://www.facebook.com/profile.php?id=100093206163645"
+  },
+  study: {
+    name: "Digital Study Tools",
+    whatsapp: "01772348206",
+    facebook: "https://www.facebook.com/profile.php?id=61594057057590"
+  }
+};
 
-export const PAYMENT_INFO = [
-  "Send payment by bKash (Send Money) to: 01XXXXXXXXX",
-  "Then enter the Transaction ID below and submit. I will activate your access manually, usually within a few hours."
-];
-
-export const PAYMENT_METHODS = ["bKash", "Nagad", "Rocket", "Bank transfer", "Other"];
+// Used when someone opens the plain link with no ?brand=...
+export const DEFAULT_BRAND = "study";
