@@ -4,7 +4,7 @@ import { BRANDS, DEFAULT_PASSWORD, firebaseConfig } from "./config.js";
 import { h, DAY, daysLeft, fmt, status, DURATIONS } from "./ui.js";
 
 const app = document.querySelector("#app");
-let pages = [], accessList = [], requests = [], tab = "new", showExpired = true, editing = null;
+let users = [], pages = [], accessList = [], requests = [], tab = "new", showExpired = true, editing = null;
 
 A.onAuthStateChanged(auth, async (u) => {
   if (!u) {
@@ -21,6 +21,9 @@ A.onAuthStateChanged(auth, async (u) => {
 });
 
 async function loadAll() {
+  const us = await F.getDocs(F.collection(db, "users"));
+  users = us.docs.map((d) => ({ id: d.id, ...d.data() })).filter((u) => u.email)
+    .sort((a, b) => a.email.localeCompare(b.email));
   const ps = await F.getDocs(F.collection(db, "pages"));
   pages = ps.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0));
   const as = await F.getDocs(F.collection(db, "access"));
@@ -55,6 +58,9 @@ async function setExpiry(uid, email, pageId, title, date) {
 const endOfDay = (v) => new Date(v + "T23:59:59");
 const toInput = (d) => { const p = (n) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
 
+// Suggests customer emails while you type
+const emailList = () => h("datalist", { id: "customer-emails" }, users.map((u) => h("option", { value: u.email }, u.name || "")));
+
 async function refresh() { await loadAll(); render(); }
 
 function render() {
@@ -73,7 +79,7 @@ let _creator;
 const creatorAuth = () => (_creator ||= A.getAuth(initializeApp(firebaseConfig, "creator")));
 
 function vNew() {
-  const email = h("input", { type: "email", placeholder: "Customer email", required: true });
+  const email = h("input", { type: "email", placeholder: "Customer email (existing customers show as suggestions)", required: true, list: "customer-emails", autocomplete: "off" });
   const brand = h("select", {}, Object.entries(BRANDS).map(([k, b]) => h("option", { value: k }, b.name)));
   const pw = h("input", { value: DEFAULT_PASSWORD, required: true, minlength: 6 });
   const pg = h("select", {}, h("option", { value: "" }, "— no page yet —"),
@@ -120,7 +126,7 @@ function vNew() {
   } },
     h("h2", {}, "Create a customer account"),
     h("p", { class: "muted" }, "Enter the email the customer gave you, choose which business they paid, and (optionally) give their first page now."),
-    email,
+    email, emailList(),
     h("label", { class: "muted" }, "Which business did they pay?"), brand,
     h("label", { class: "muted" }, "Password for them (they can change it later)"), pw,
     h("label", { class: "muted" }, "Give access to a page (optional)"), pg, days,
@@ -180,7 +186,7 @@ function vAccess() {
 
 /* ---- Manual grant ---- */
 function vGrant() {
-  const email = h("input", { type: "email", placeholder: "Customer email (they must have signed up)", required: true });
+  const email = h("input", { type: "email", placeholder: "Customer email (start typing to see suggestions)", required: true, list: "customer-emails", autocomplete: "off" });
   const pg = h("select", {}, pages.map((p) => h("option", { value: p.id }, p.title)));
   const days = h("select", {}, DURATIONS.map(([d, l]) => h("option", { value: d }, l)));
   const until = h("input", { type: "date" });
@@ -193,7 +199,7 @@ function vGrant() {
     if (until.value) await setExpiry(q.docs[0].id, q.docs[0].data().email, p.id, p.title, endOfDay(until.value));
     else await grant(q.docs[0].id, q.docs[0].data().email, [{ pageId: p.id, title: p.title, days: +days.value }]);
     await loadAll(); msg.className = "okmsg"; msg.textContent = "Access added."; 
-  } }, h("h2", {}, "Give access manually"), email, pg, days,
+  } }, h("h2", {}, "Give access manually"), email, emailList(), pg, days,
     h("p", { class: "muted" }, "Or pick an exact end date from the calendar (this overrides the duration above):"), until,
     msg, h("button", { class: "btn" }, "Add access"));
 }
