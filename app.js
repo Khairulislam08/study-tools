@@ -72,22 +72,36 @@ function renderLogin() {
   },
     h("h2", {}, "Log in"), email, pass, err, info,
     h("button", { class: "btn" }, "Log in"),
-    h("p", { class: "muted" }, h("a", {
-      href: "#",
-      onclick: async (e) => {
-        e.preventDefault(); err.textContent = ""; info.textContent = "";
-        if (!email.value.trim()) { err.textContent = "Type your email above first, then click Forgot password."; return; }
-        try {
-          await A.sendPasswordResetEmail(auth, email.value.trim(), { url: location.href.split(/[?#]/)[0].replace(/index\.html$/, "") });
-          info.textContent = "We sent a password reset link to your email. Check your inbox and spam folder.";
-        } catch (x) { err.textContent = niceErr(x); }
-      }
-    }, "Forgot password?"))
+    h("p", { class: "muted" }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); renderReset(); } }, "Forgot password?"))
   );
   app.replaceChildren(
     h("div", { class: "hero" }, h("h2", {}, "Welcome"), h("p", { class: "muted" }, "Log in with the email and password we gave you.")),
     form
   );
+}
+
+/* ---------- Forgot password ---------- */
+function renderReset() {
+  const err = h("p", { class: "err" });
+  const info = h("p", { class: "okmsg" });
+  const email = h("input", { type: "email", placeholder: "Your email", required: true, autocomplete: "username" });
+  const form = h("form", {
+    class: "card auth",
+    onsubmit: async (e) => {
+      e.preventDefault(); err.textContent = ""; info.textContent = "";
+      try {
+        await A.sendPasswordResetEmail(auth, email.value.trim(), { url: location.href.split(/[?#]/)[0].replace(/index\.html$/, "") });
+        info.textContent = "We sent a password reset link to your email. Check your inbox and spam folder.";
+      } catch (x) { err.textContent = niceErr(x); }
+    }
+  },
+    h("h2", {}, "Forgot password"),
+    h("p", { class: "muted" }, "Enter your email and we will send you a link to set a new password."),
+    email, err, info,
+    h("button", { class: "btn" }, "Send reset link"),
+    h("p", { class: "muted" }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); renderLogin(); } }, "← Back to login"))
+  );
+  app.replaceChildren(form);
 }
 
 /* ---------- Dashboard ---------- */
