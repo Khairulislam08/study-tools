@@ -135,7 +135,7 @@ function renderDash() {
         h("div", { class: "muted" }, `${r.method} · ${r.trxId}${r.createdAt ? " · " + fmt(r.createdAt.toDate()) : ""}`)),
       h("span", { class: "badge " + r.status }, r.status))) : h("p", { class: "muted" }, "Nothing yet."));
 
-  app.replaceChildren(alerts, myList, buy, hist);
+  app.replaceChildren(...[alerts, myList, buy, hist].filter(Boolean));
 }
 
 async function openPage(p) {
