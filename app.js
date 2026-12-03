@@ -125,6 +125,7 @@ function renderDash() {
     }) : h("p", { class: "muted" }, "You don't have access to any page yet. Contact us below."));
 
   const aBtn = "display:inline-block;text-decoration:none;";
+  const waLink = (text) => "https://wa.me/" + BRAND.whatsapp.replace(/\D/g, "").replace(/^0/, "880") + (text ? "?text=" + encodeURIComponent(text) : "");
   const contact = h("div", { class: "card" }, h("h2", {}, "Want to buy or renew?"),
     h("p", { class: "muted" }, "Message us on WhatsApp or our Facebook page. Tell us which pages and how long you need, and the email you log in with: ", h("b", {}, user.email)),
     h("div", { class: "row" },
@@ -137,7 +138,10 @@ function renderDash() {
   const catalog = h("div", { class: "card" }, h("h2", {}, "Pages you can get"),
     others.length ? others.map((p) => h("div", { class: "row" },
       h("div", { class: "grow" }, h("b", {}, p.title), h("div", { class: "muted" }, p.summary || "")),
-      h("span", { class: "badge none" }, access[p.id] ? "Expired" : "Not purchased")))
+      h("a", { class: "btn sm", style: aBtn, target: "_blank", rel: "noopener noreferrer",
+        href: waLink(`Hello, I want to ${access[p.id] ? "renew" : "buy"} "${p.title}". My email: ${user.email}`) },
+        access[p.id] ? "Renew on WhatsApp" : "Buy on WhatsApp"),
+      h("a", { class: "btn sec sm", style: aBtn, target: "_blank", rel: "noopener noreferrer", href: BRAND.facebook }, "Facebook page")))
       : h("p", { class: "muted" }, pages.length ? "You have access to every page." : "No pages published yet."));
 
   const np = h("input", { type: "password", placeholder: "New password (min 6 characters)", minlength: 6, required: true, autocomplete: "new-password" });
