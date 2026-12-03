@@ -64,7 +64,7 @@ const emailList = () => h("datalist", { id: "customer-emails" }, users.map((u) =
 async function refresh() { await loadAll(); render(); }
 
 function render() {
-  const tabs = [["new", "New customer"], ["access", "Who has access"], ["grant", "Manual grant"], ["pages", "Pages / content"]];
+  const tabs = [["new", "New customer"], ["access", "Who has access"], ["grant", "Manual grant"], ["pages", "Product name"]];
   const pend = requests.filter((r) => r.status === "pending").length;
   const bar = h("div", { class: "tabs" }, tabs.map(([k, l]) =>
     h("button", { class: tab === k ? "on" : "", onclick: () => { tab = k; editing = null; render(); } },
@@ -162,18 +162,25 @@ function vRequests() {
 }
 
 /* ---- Access overview ---- */
+let accessBrand = "all";
+const brandOf = (uid) => BRANDS[users.find((u) => u.id === uid)?.brand]?.name || "—";
 function vAccess() {
   const soon = accessList.filter((a) => status(a.exp).k === "soon");
-  const rows = accessList.filter((a) => showExpired || status(a.exp).k !== "expired");
+  const rows = accessList.filter((a) => (showExpired || status(a.exp).k !== "expired")
+    && (accessBrand === "all" || users.find((u) => u.id === a.uid)?.brand === accessBrand));
+  const brandSel = h("select", { style: "width:auto;margin:8px 0", onchange: (e) => { accessBrand = e.target.value; render(); } },
+    h("option", { value: "all" }, "All businesses"),
+    Object.entries(BRANDS).map(([k, b]) => h("option", { value: k, selected: accessBrand === k }, b.name)));
   return h("div", {},
     soon.length ? h("div", { class: "alert" }, h("b", {}, `${soon.length} access(es) expire within 3 days: `),
       soon.map((a) => h("div", {}, `${a.email} – ${a.title} (${fmt(a.exp)})`))) : null,
     h("div", { class: "card" }, h("h2", {}, "All access (soonest expiry first)"),
       h("label", { class: "muted" }, h("input", { type: "checkbox", style: "width:auto", checked: showExpired,
         onchange: (e) => { showExpired = e.target.checked; render(); } }), " show expired"),
-      h("table", {}, h("tr", {}, ["Customer", "Page", "Expires", "Status", ""].map((t) => h("th", {}, t))),
+      h("div", {}, brandSel),
+      h("table", {}, h("tr", {}, ["Customer", "Business", "Product", "Expires", "Status", ""].map((t) => h("th", {}, t))),
         rows.map((a) => { const s = status(a.exp); const dEdit = h("input", { type: "date", value: toInput(a.exp), style: "width:auto" }); return h("tr", {},
-          h("td", {}, a.email), h("td", {}, a.title || a.pageId), h("td", {}, fmt(a.exp)),
+          h("td", {}, a.email), h("td", {}, brandOf(a.uid)), h("td", {}, a.title || a.pageId), h("td", {}, fmt(a.exp)),
           h("td", {}, h("span", { class: "badge " + s.k }, s.t)),
           h("td", {}, dEdit, " ", h("button", { class: "btn sec sm", onclick: async () => {
             if (!dEdit.value) return;

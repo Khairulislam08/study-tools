@@ -139,7 +139,7 @@ function renderDash() {
     others.length ? others.map((p) => h("div", { class: "row" },
       h("div", { class: "grow" }, h("b", {}, p.title), h("div", { class: "muted" }, p.summary || "")),
       h("a", { class: "btn sm", style: aBtn, target: "_blank", rel: "noopener noreferrer",
-        href: waLink(`Hello, I want to ${access[p.id] ? "renew" : "buy"} "${p.title}". My email: ${user.email}`) },
+        href: waLink(`Hello, I want to ${access[p.id] ? "renew" : "buy"} "${p.title}".`) },
         access[p.id] ? "Renew on WhatsApp" : "Buy on WhatsApp"),
       h("a", { class: "btn sec sm", style: aBtn, target: "_blank", rel: "noopener noreferrer", href: BRAND.facebook }, "Facebook page")))
       : h("p", { class: "muted" }, pages.length ? "You have access to every page." : "No pages published yet."));
