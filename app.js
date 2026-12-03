@@ -150,22 +150,44 @@ async function openPage(p) {
   }
 }
 
-// Makes web addresses clickable. Supports plain https://... and [label](https://...)
+// Makes content interactive:
+//  [[text]]            -> text with a Copy button
+//  [label](https://..) -> clickable link
+//  https://...         -> clickable link
+function copyText(text, btn) {
+  const done = () => { btn.textContent = "Copied ✓"; setTimeout(() => (btn.textContent = "Copy"), 1500); };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  } else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done) {
+  const t = document.createElement("textarea");
+  t.value = text; document.body.append(t); t.select();
+  try { document.execCommand("copy"); done(); } catch {}
+  t.remove();
+}
 function linkify(text) {
   const frag = document.createDocumentFragment();
-  const re = /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)/g;
+  const re = /\[\[([^\]]+)\]\]|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<]+)/g;
   let last = 0, m;
   while ((m = re.exec(text))) {
     if (m.index > last) frag.append(text.slice(last, m.index));
-    let url = m[2] || m[3];
-    const label = m[1] || null;
-    let shown = label;
-    if (!label) {
+    if (m[1]) {
+      const val = m[1].trim();
+      const btn = h("button", {
+        type: "button",
+        style: "margin-left:8px;padding:3px 10px;font-size:13px;border:0;border-radius:6px;background:#eef0ff;color:#4f46e5;cursor:pointer",
+        onclick: () => copyText(val, btn)
+      }, "Copy");
+      frag.append(h("span", { style: "display:inline-block;background:#f3f4f6;border-radius:8px;padding:2px 4px 2px 10px;margin:2px 0" }, val, btn));
+    } else if (m[2]) {
+      frag.append(h("a", { href: m[3], target: "_blank", rel: "noopener noreferrer" }, m[2]));
+    } else {
+      let url = m[4];
       const t = url.match(/[.,;:!?)]+$/);
       if (t) { url = url.slice(0, -t[0].length); re.lastIndex -= t[0].length; }
-      shown = url;
+      frag.append(h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, url));
     }
-    frag.append(h("a", { href: url, target: "_blank", rel: "noopener noreferrer" }, shown));
     last = re.lastIndex;
   }
   frag.append(text.slice(last));
