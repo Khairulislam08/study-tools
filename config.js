@@ -25,3 +25,7 @@ export const BRANDS = {
 
 // Used when someone opens the plain link with no ?brand=...
 export const DEFAULT_BRAND = "study";
+
+// Password given to new customer accounts you create in the admin panel.
+// Customers are reminded to change it after their first login.
+export const DEFAULT_PASSWORD = "123456";

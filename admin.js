@@ -1,9 +1,10 @@
 import { auth, db, A, F } from "./firebase.js";
-import { BRANDS } from "./config.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { BRANDS, DEFAULT_PASSWORD, firebaseConfig } from "./config.js";
 import { h, DAY, daysLeft, fmt, status, DURATIONS } from "./ui.js";
 
 const app = document.querySelector("#app");
-let pages = [], accessList = [], requests = [], tab = "requests", showExpired = true, editing = null;
+let pages = [], accessList = [], requests = [], tab = "new", showExpired = true, editing = null;
 
 A.onAuthStateChanged(auth, async (u) => {
   if (!u) {
@@ -57,13 +58,74 @@ const toInput = (d) => { const p = (n) => String(n).padStart(2, "0"); return `${
 async function refresh() { await loadAll(); render(); }
 
 function render() {
-  const tabs = [["requests", "Payment requests"], ["access", "Who has access"], ["grant", "Manual grant"], ["pages", "Pages / content"]];
+  const tabs = [["new", "New customer"], ["access", "Who has access"], ["grant", "Manual grant"], ["pages", "Pages / content"]];
   const pend = requests.filter((r) => r.status === "pending").length;
   const bar = h("div", { class: "tabs" }, tabs.map(([k, l]) =>
     h("button", { class: tab === k ? "on" : "", onclick: () => { tab = k; editing = null; render(); } },
       l + (k === "requests" && pend ? ` (${pend})` : ""))));
-  const view = { requests: vRequests, access: vAccess, grant: vGrant, pages: vPages }[tab]();
+  const view = { new: vNew, requests: vRequests, access: vAccess, grant: vGrant, pages: vPages }[tab]();
   app.replaceChildren(bar, view);
+}
+
+/* ---- New customer ---- */
+// A second, separate login session is used to create the account, so YOU stay logged in as admin.
+let _creator;
+const creatorAuth = () => (_creator ||= A.getAuth(initializeApp(firebaseConfig, "creator")));
+
+function vNew() {
+  const email = h("input", { type: "email", placeholder: "Customer email", required: true });
+  const brand = h("select", {}, Object.entries(BRANDS).map(([k, b]) => h("option", { value: k }, b.name)));
+  const pw = h("input", { value: DEFAULT_PASSWORD, required: true, minlength: 6 });
+  const pg = h("select", {}, h("option", { value: "" }, "— no page yet —"),
+    pages.map((p) => h("option", { value: p.id }, p.title + (p.brand && p.brand !== "both" ? " (" + (BRANDS[p.brand]?.name || p.brand) + ")" : ""))));
+  const days = h("select", {}, DURATIONS.map(([d, l]) => h("option", { value: d }, l)));
+  const until = h("input", { type: "date" });
+  const msg = h("p", { class: "muted" });
+  const box = h("div");
+
+  return h("form", { class: "card form-grid", onsubmit: async (e) => {
+    e.preventDefault(); msg.className = "err"; msg.textContent = ""; box.replaceChildren();
+    const em = email.value.trim().toLowerCase();
+    let uid, existed = false;
+    try {
+      const c = await A.createUserWithEmailAndPassword(creatorAuth(), em, pw.value);
+      uid = c.user.uid;
+      await A.signOut(creatorAuth());
+      await F.setDoc(F.doc(db, "users", uid), { email: em, name: "", brand: brand.value, needsPwChange: true, createdAt: F.serverTimestamp() });
+    } catch (x) {
+      if (x.code === "auth/email-already-in-use") {
+        const q = await F.getDocs(F.query(F.collection(db, "users"), F.where("email", "==", em)));
+        if (q.empty) { msg.textContent = "This email already has an account that isn't in your list. Ask the customer to use “Forgot password” on the login page."; return; }
+        uid = q.docs[0].id; existed = true;
+        await F.setDoc(F.doc(db, "users", uid), { brand: brand.value }, { merge: true });
+      } else { msg.textContent = x.message.replace("Firebase: ", ""); return; }
+    }
+    if (pg.value) {
+      const p = pages.find((x) => x.id === pg.value);
+      if (until.value) await setExpiry(uid, em, p.id, p.title, endOfDay(until.value));
+      else await grant(uid, em, [{ pageId: p.id, title: p.title, days: +days.value }]);
+    }
+    await loadAll();
+    msg.className = "okmsg";
+    msg.textContent = existed ? "This customer already had an account. Their business and access were updated." : "Account created" + (pg.value ? " and access given." : ".");
+    const link = location.href.replace(/admin\.html.*$/, "");
+    const text = `Login link: ${link}\nEmail: ${em}` + (existed ? "" : `\nPassword: ${pw.value}`);
+    const ta = h("textarea", { readonly: true, style: "min-height:90px" }); ta.value = text;
+    const cb = h("button", { type: "button", class: "btn sec sm", onclick: async () => {
+      try { await navigator.clipboard.writeText(text); } catch { ta.select(); document.execCommand("copy"); }
+      cb.textContent = "Copied ✓";
+    } }, "Copy message to send to customer");
+    box.replaceChildren(h("p", { class: "muted" }, "Send this to the customer:"), ta, cb);
+    email.value = "";
+  } },
+    h("h2", {}, "Create a customer account"),
+    h("p", { class: "muted" }, "Enter the email the customer gave you, choose which business they paid, and (optionally) give their first page now."),
+    email,
+    h("label", { class: "muted" }, "Which business did they pay?"), brand,
+    h("label", { class: "muted" }, "Password for them (they can change it later)"), pw,
+    h("label", { class: "muted" }, "Give access to a page (optional)"), pg, days,
+    h("p", { class: "muted" }, "Or pick an exact end date from the calendar (this overrides the duration above):"), until,
+    msg, h("button", { class: "btn" }, "Create account"), box);
 }
 
 /* ---- Requests ---- */

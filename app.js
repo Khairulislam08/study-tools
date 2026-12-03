@@ -1,27 +1,22 @@
 import { auth, db, A, F } from "./firebase.js";
 import { BRANDS, DEFAULT_BRAND } from "./config.js";
-import { h, daysLeft, fmt, status, DURATIONS } from "./ui.js";
+import { h, fmt, status } from "./ui.js";
 
 const $ = (s) => document.querySelector(s);
 const app = $("#app"), nav = $("#nav");
-// Which business is this customer visiting? (?brand=sharing or ?brand=study)
-let brandKey = new URLSearchParams(location.search).get("brand");
-try {
-  if (BRANDS[brandKey]) localStorage.setItem("brand", brandKey);
-  else brandKey = localStorage.getItem("brand");
-} catch {}
-if (!BRANDS[brandKey]) brandKey = DEFAULT_BRAND;
-const BRAND = BRANDS[brandKey];
-$("#brand").textContent = BRAND.name;
-document.title = BRAND.name;
 $("#closeReader").onclick = () => $("#reader").classList.add("hidden");
 
-let user = null, pages = [], access = {}, requests = [];
+let user = null, me = {}, pages = [], access = {};
+let brandKey = DEFAULT_BRAND, BRAND = BRANDS[DEFAULT_BRAND];
+
+function titleFor(name) { $("#brand").textContent = name; document.title = name; }
+titleFor("Member Login");
 
 A.onAuthStateChanged(auth, async (u) => {
   user = u;
   renderNav();
-  if (u) { await load(); renderDash(); } else renderAuth("signup");
+  if (u) { await load(); renderDash(); }
+  else { me = {}; titleFor("Member Login"); renderLogin(); }
 });
 
 function renderNav() {
@@ -35,8 +30,16 @@ function renderNav() {
 }
 
 async function load() {
+  // The business (brand) is set on the customer's account by you in the admin panel
+  const us = await F.getDoc(F.doc(db, "users", user.uid));
+  me = us.exists() ? us.data() : {};
+  brandKey = BRANDS[me.brand] ? me.brand : DEFAULT_BRAND;
+  BRAND = BRANDS[brandKey];
+  titleFor(BRAND.name);
+
   const ps = await F.getDocs(F.collection(db, "pages"));
-  pages = ps.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => (a.order || 0) - (b.order || 0))
+  pages = ps.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .sort((a, b) => (a.order || 0) - (b.order || 0))
     .filter((p) => !p.brand || p.brand === "both" || p.brand === brandKey);
 
   const as = await F.getDocs(F.query(F.collection(db, "access"), F.where("uid", "==", user.uid)));
@@ -44,37 +47,45 @@ async function load() {
   as.forEach((d) => { const x = d.data(); access[x.pageId] = x.expiresAt.toDate(); });
 }
 
-/* ---------- Sign up / log in ---------- */
-function renderAuth(mode) {
+function niceErr(x) {
+  const c = (x && x.code) || "";
+  if (/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)) return "Wrong email or password.";
+  if (c.includes("too-many-requests")) return "Too many attempts. Please wait a few minutes and try again.";
+  if (c.includes("requires-recent-login")) return "For security, please log out, log in again, then change your password.";
+  if (c.includes("weak-password")) return "Password must be at least 6 characters.";
+  return ((x && x.message) || "Something went wrong.").replace("Firebase: ", "");
+}
+
+/* ---------- Login ---------- */
+function renderLogin() {
   const err = h("p", { class: "err" });
-  const name = h("input", { placeholder: "Your name", required: true });
-  const email = h("input", { type: "email", placeholder: "Email", required: true });
-  const pass = h("input", { type: "password", placeholder: "Password (min 6 characters)", required: true, minlength: 6 });
+  const info = h("p", { class: "okmsg" });
+  const email = h("input", { type: "email", placeholder: "Email", required: true, autocomplete: "username" });
+  const pass = h("input", { type: "password", placeholder: "Password", required: true, autocomplete: "current-password" });
   const form = h("form", {
     class: "card auth",
     onsubmit: async (e) => {
-      e.preventDefault(); err.textContent = "";
-      try {
-        if (mode === "signup") {
-          const c = await A.createUserWithEmailAndPassword(auth, email.value.trim(), pass.value);
-          await F.setDoc(F.doc(db, "users", c.user.uid), {
-            name: name.value.trim(), email: email.value.trim().toLowerCase(), createdAt: F.serverTimestamp()
-          });
-        } else {
-          await A.signInWithEmailAndPassword(auth, email.value.trim(), pass.value);
-        }
-      } catch (x) { err.textContent = x.message.replace("Firebase: ", ""); }
+      e.preventDefault(); err.textContent = ""; info.textContent = "";
+      try { await A.signInWithEmailAndPassword(auth, email.value.trim(), pass.value); }
+      catch (x) { err.textContent = niceErr(x); }
     }
   },
-    h("h2", {}, mode === "signup" ? "Create your account" : "Welcome back"),
-    mode === "signup" ? name : null, email, pass, err,
-    h("button", { class: "btn" }, mode === "signup" ? "Sign up" : "Log in"),
-    h("p", { class: "muted" }, mode === "signup" ? "Already have an account? " : "New here? ",
-      h("a", { href: "#", onclick: (e) => { e.preventDefault(); renderAuth(mode === "signup" ? "login" : "signup"); } },
-        mode === "signup" ? "Log in" : "Sign up"))
+    h("h2", {}, "Log in"), email, pass, err, info,
+    h("button", { class: "btn" }, "Log in"),
+    h("p", { class: "muted" }, h("a", {
+      href: "#",
+      onclick: async (e) => {
+        e.preventDefault(); err.textContent = ""; info.textContent = "";
+        if (!email.value.trim()) { err.textContent = "Type your email above first, then click Forgot password."; return; }
+        try {
+          await A.sendPasswordResetEmail(auth, email.value.trim());
+          info.textContent = "We sent a password reset link to your email. Check your inbox and spam folder.";
+        } catch (x) { err.textContent = niceErr(x); }
+      }
+    }, "Forgot password?"))
   );
   app.replaceChildren(
-    h("div", { class: "hero" }, h("h2", {}, BRAND.name), h("p", { class: "muted" }, "Create an account to see your pages. To buy or renew, message us on WhatsApp or Facebook.")),
+    h("div", { class: "hero" }, h("h2", {}, "Welcome"), h("p", { class: "muted" }, "Log in with the email and password we gave you.")),
     form
   );
 }
@@ -84,9 +95,13 @@ function renderDash() {
   const mine = pages.filter((p) => access[p.id]);
   const soon = mine.filter((p) => ["soon", "expired"].includes(status(access[p.id]).k));
 
+  const banner = me.needsPwChange
+    ? h("div", { class: "alert red" }, "For your security, please change your password in the “Change password” box at the bottom of this page.")
+    : null;
+
   const alerts = soon.length
     ? h("div", { class: "alert" }, h("b", {}, "Heads up: "),
-        soon.map((p) => h("div", {}, `“${p.title}” – ${status(access[p.id]).t}. Renew below to keep access.`)))
+        soon.map((p) => h("div", {}, `“${p.title}” – ${status(access[p.id]).t}. Contact us to renew.`)))
     : null;
 
   const myList = h("div", { class: "card" }, h("h2", {}, "My pages"),
@@ -97,11 +112,11 @@ function renderDash() {
           h("div", { class: "muted" }, `${s.k === "expired" ? "Expired on" : "Access until"} ${fmt(access[p.id])}`)),
         h("span", { class: "badge " + s.k }, s.t),
         h("button", { class: "btn sm", disabled: s.k === "expired", onclick: () => openPage(p) }, "Open"));
-    }) : h("p", { class: "muted" }, "You don't have access to any page yet. Choose pages below."));
+    }) : h("p", { class: "muted" }, "You don't have access to any page yet. Contact us below."));
 
   const aBtn = "display:inline-block;text-decoration:none;";
   const contact = h("div", { class: "card" }, h("h2", {}, "Want to buy or renew?"),
-    h("p", { class: "muted" }, "Message us on WhatsApp or our Facebook page. Tell us which pages and how long you need, and the email you signed up with: ", h("b", {}, user.email)),
+    h("p", { class: "muted" }, "Message us on WhatsApp or our Facebook page. Tell us which pages and how long you need, and the email you log in with: ", h("b", {}, user.email)),
     h("div", { class: "row" },
       h("div", { class: "grow" }, h("b", {}, BRAND.name), h("div", { class: "muted" }, BRAND.whatsapp)),
       h("a", { class: "btn sm", style: aBtn, target: "_blank", rel: "noopener noreferrer",
@@ -115,7 +130,27 @@ function renderDash() {
       h("span", { class: "badge none" }, access[p.id] ? "Expired" : "Not purchased")))
       : h("p", { class: "muted" }, pages.length ? "You have access to every page." : "No pages published yet."));
 
-  app.replaceChildren(...[alerts, myList, contact, catalog].filter(Boolean));
+  const np = h("input", { type: "password", placeholder: "New password (min 6 characters)", minlength: 6, required: true, autocomplete: "new-password" });
+  const np2 = h("input", { type: "password", placeholder: "Type the new password again", minlength: 6, required: true, autocomplete: "new-password" });
+  const pmsg = h("p", { class: "muted" });
+  const pwCard = h("form", {
+    class: "card",
+    onsubmit: async (e) => {
+      e.preventDefault(); pmsg.className = "err"; pmsg.textContent = "";
+      if (np.value !== np2.value) { pmsg.textContent = "The two passwords don't match."; return; }
+      try {
+        await A.updatePassword(auth.currentUser, np.value);
+        try { await F.updateDoc(F.doc(db, "users", user.uid), { needsPwChange: false }); me.needsPwChange = false; } catch {}
+        if (banner) banner.remove();
+        pmsg.className = "okmsg"; pmsg.textContent = "Password changed. Use the new password next time you log in.";
+        np.value = ""; np2.value = "";
+      } catch (x) { pmsg.textContent = niceErr(x); }
+    }
+  },
+    h("h2", {}, "Change password"),
+    h("div", { class: "form-grid" }, np, np2, pmsg, h("button", { class: "btn" }, "Change password")));
+
+  app.replaceChildren(...[banner, alerts, myList, contact, catalog, pwCard].filter(Boolean));
 }
 
 async function openPage(p) {
